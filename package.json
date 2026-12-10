@@ -1,0 +1,33 @@
+{
+  "name": "agy-plugin-updater",
+  "version": "1.0.0",
+  "description": "Antigravity MCP App plugin that checks plugin updates and cleanly restarts Antigravity on Windows to update Marketplace, agy-fast, and Git plugins.",
+  "type": "module",
+  "author": "Ebonyhtx (https://github.com/Ebonyhtx)",
+  "homepage": "https://github.com/Ebonyhtx/agy-plugin-updater#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ebonyhtx/agy-plugin-updater.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ebonyhtx/agy-plugin-updater/issues"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "validate": "agy plugin validate --strict ."
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.0",
+    "zod": "^4.3.6"
+  }
+}
