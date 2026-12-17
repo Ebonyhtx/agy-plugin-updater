@@ -36748,7 +36748,16 @@ async function checkInventory(refresh) {
 function formatSummaryText(data) {
   const outdated = data.plugins.filter((p) => p.NeedsUpdate);
   if (outdated.length === 0) {
-    return `Checked ${data.totalCount} plugin(s) (${data.refreshed ? "live refresh" : "cached"}): all plugins are up to date.`;
+    const base = `Checked ${data.totalCount} plugin(s) (${data.refreshed ? "live refresh" : "cached"}): all plugins are up to date.`;
+    const stale = data.plugins.filter((p) => p.Status === "stale-tag");
+    if (stale.length > 0) {
+      const details = stale.map(
+        (p) => `${p.Name} tag ${p.LatestVer || "?"} still points to installed v${p.DiskVer || "?"}`
+      ).join("; ");
+      return `${base}
+Note: skipped ${stale.length} stale upstream tag(s): ${details}.`;
+    }
+    return base;
   }
   const lines = outdated.map(
     (p) => `- ${p.Name}: ${p.DiskVer || "unknown"} -> ${p.LatestVer || "latest"} (${p.Marketplace})`
@@ -36760,7 +36769,7 @@ function formatSummaryText(data) {
 }
 var server = new McpServer({
   name: "plugin-updater",
-  version: "1.0.0"
+  version: "1.0.1"
 });
 G(
   server,

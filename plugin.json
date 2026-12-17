@@ -1,7 +1,7 @@
 {
   "name": "plugin-updater",
   "displayName": "Plugin Updater",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Checks installed Antigravity plugins for updates and safely restarts Antigravity on Windows to update Marketplace, agy-fast, and Git plugins when explicitly confirmed.",
   "logo": "assets/logo.svg",
   "author": {

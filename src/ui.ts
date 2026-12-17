@@ -18,6 +18,7 @@ interface PluginItem {
   WasDisabled: boolean;
   NeedsUpdate: boolean;
   Status: string;
+  Note?: string | null;
 }
 
 interface InventoryPayload {
@@ -47,6 +48,11 @@ const I18N = {
     disabledTag: "已禁用",
     latestTag: "最新",
     dirtyTag: "有本地改动，已跳过",
+    staleTag: "标签异常",
+    staleDetail: (latest: string | null, disk: string | null) =>
+      `上游 ${latest ? `v${latest}` : "最新"} 标签指向的仍是已安装的 ${disk ? `v${disk}` : "旧"} 代码，没有可安装的新版本（上游发布标签可能打错了位置）`,
+    bannerStale: (n: number) =>
+      `检测到 ${n} 个上游标签异常（新标签仍指向已安装的版本），已跳过更新；这不是本机或网络问题。`,
     bannerInit: "正在检测已安装插件，不会自动重启 Antigravity。",
     bannerChecking: (refresh: boolean) =>
       refresh ? "正在联网同步目录并检查更新..." : "正在读取插件状态...",
@@ -88,6 +94,11 @@ const I18N = {
     disabledTag: "Disabled",
     latestTag: "Latest",
     dirtyTag: "Dirty git tree (skipped)",
+    staleTag: "Stale tag",
+    staleDetail: (latest: string | null, disk: string | null) =>
+      `Upstream ${latest ? `v${latest}` : "latest"} tag still points at the installed ${disk ? `v${disk}` : "older"} code; nothing newer to install (the upstream release tag looks mis-targeted)`,
+    bannerStale: (n: number) =>
+      `${n} upstream tag(s) look stale (new tag still points at an already-installed version) and were skipped; this is not a local or network problem.`,
     bannerInit: "Scanning installed plugins. Antigravity will not restart automatically.",
     bannerChecking: (refresh: boolean) =>
       refresh ? "Syncing remote catalogs and checking versions..." : "Loading plugin status...",
@@ -140,7 +151,7 @@ let isBusy = false;
 let hasInitialData = false;
 let updateLaunched = false;
 
-const app = new App({ name: "PluginUpdater", version: "1.0.0" }, {});
+const app = new App({ name: "PluginUpdater", version: "1.0.1" }, {});
 
 function t() {
   return I18N[lang];
@@ -211,6 +222,7 @@ function renderPlugins(data: InventoryPayload) {
   const dict = t();
   hasInitialData = true;
   currentData = data;
+  const staleCount = data.plugins.filter((p) => p.Status === "stale-tag").length;
 
   if (data.outdatedCount > 0) {
     el.summaryBadge.className = "badge badge-warn";
@@ -267,6 +279,17 @@ function renderPlugins(data: InventoryPayload) {
       left.appendChild(titleLine);
       left.appendChild(sourceEl);
 
+      const noteText =
+        item.Status === "stale-tag"
+          ? dict.staleDetail(item.LatestVer, item.DiskVer)
+          : item.Note?.trim() || "";
+      if (noteText) {
+        const noteEl = document.createElement("div");
+        noteEl.className = "plugin-note";
+        noteEl.textContent = noteText;
+        left.appendChild(noteEl);
+      }
+
       const right = document.createElement("div");
       right.className = "plugin-status";
 
@@ -277,6 +300,9 @@ function renderPlugins(data: InventoryPayload) {
       } else if (item.Status === "up-to-date") {
         verTag.className = "pill pill-ok";
         verTag.textContent = `${item.DiskVer || "?"} · ${dict.latestTag}`;
+      } else if (item.Status === "stale-tag") {
+        verTag.className = "pill pill-warn";
+        verTag.textContent = `${item.DiskVer || "?"} · ${dict.staleTag}`;
       } else if (item.Status === "dirty-skipped") {
         verTag.className = "pill pill-muted";
         verTag.textContent = `${item.DiskVer || "?"} · ${dict.dirtyTag}`;
@@ -301,6 +327,8 @@ function renderPlugins(data: InventoryPayload) {
   if (!updateLaunched) {
     if (data.outdatedCount > 0) {
       setBanner("info", dict.bannerOutdated(data.outdatedCount));
+    } else if (staleCount > 0) {
+      setBanner("warn", dict.bannerStale(staleCount));
     } else {
       setBanner("success", dict.bannerAllLatest);
     }

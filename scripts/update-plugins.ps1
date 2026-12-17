@@ -81,6 +81,29 @@ function Read-JsonSafe {
   }
 }
 
+function Get-AgyFastUpdateState {
+  $cacheDir = if (-not [string]::IsNullOrWhiteSpace($env:AGY_FAST_CACHE_DIR)) {
+    $env:AGY_FAST_CACHE_DIR.Trim()
+  } else {
+    Join-Path (Join-Path $GeminiDir "cache") "agy-fast"
+  }
+  return Read-JsonSafe -Path (Join-Path $cacheDir "update-state.json")
+}
+
+function ConvertTo-NormalizedSha {
+  param([object]$Value)
+  if ($null -eq $Value) { return "" }
+  $text = ([string]$Value).Trim().ToLowerInvariant()
+  if ($text -match '^[0-9a-f]{40}$') { return $text }
+  return ""
+}
+
+function Get-ShortSha {
+  param([string]$Sha)
+  if ([string]::IsNullOrWhiteSpace($Sha)) { return "" }
+  return $Sha.Substring(0, [Math]::Min(12, $Sha.Length))
+}
+
 function Test-SafeIdentifier {
   param([string]$Value)
   if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
@@ -354,6 +377,8 @@ function Get-PluginUpdateInventory {
     $latestVer = $curVer
     $needs = $false
     $status = "up-to-date"
+    $note = $null
+    $targetCommit = ""
     if ((Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $agyFastUpdater)) {
       try {
         $prevEap = $ErrorActionPreference
@@ -367,28 +392,58 @@ function Get-PluginUpdateInventory {
           $parsed = $rawOut | ConvertFrom-Json -ErrorAction SilentlyContinue
           if ($parsed) {
             if ($parsed.latestVersion) { $latestVer = [string]$parsed.latestVersion }
+            if ($parsed.commitSha) { $targetCommit = ConvertTo-NormalizedSha $parsed.commitSha }
             if ($parsed.status -eq "available") {
               $needs = $true
               $status = "update-available"
+
+              # Guard against an upstream release tag that points at a commit we
+              # already have installed (e.g. v0.4.0 mis-tagged on the v0.3.5
+              # commit). Updating would clone the same code and loop forever.
+              $targetRef = if ($parsed.latestRef) { ([string]$parsed.latestRef).Trim() } else { $latestVer }
+              $state = Get-AgyFastUpdateState
+              $installedCommit = if ($state) { ConvertTo-NormalizedSha $state.lastAppliedCommit } else { "" }
+              $aliasTag = $null
+              if ($targetCommit -and $state -and $state.knownTagCommits) {
+                foreach ($prop in $state.knownTagCommits.PSObject.Properties) {
+                  if ($prop.Name -eq $targetRef) { continue }
+                  if ((ConvertTo-NormalizedSha $prop.Value) -eq $targetCommit) {
+                    $aliasTag = [string]$prop.Name
+                    break
+                  }
+                }
+              }
+              $aliasVersion = if ($aliasTag) { $aliasTag -replace '^[vV]', '' } else { "" }
+              $sameAsInstalled = ($targetCommit -and $installedCommit -and ($targetCommit -eq $installedCommit))
+              $aliasMatchesInstalled = ($aliasVersion -and $curVer -and ($aliasVersion -eq $curVer))
+              if ($sameAsInstalled -or $aliasMatchesInstalled) {
+                $needs = $false
+                $status = "stale-tag"
+                $note = "Tag $targetRef points at commit $(Get-ShortSha $targetCommit), which is already installed as v$curVer; no newer code to install."
+              }
             } elseif ($parsed.status -eq "error") {
               $status = "check-error"
+              if ($parsed.message) { $note = [string]$parsed.message } elseif ($parsed.error) { $note = [string]$parsed.error }
             }
           }
         }
       } catch {
         $status = "check-error"
+        $note = [string]$_.Exception.Message
       }
     }
     $agyFastItem = [PSCustomObject]@{
-      Name        = "agy-fast"
-      Kind        = "agy-fast"
-      Marketplace = "github:INK-Q/agy-fast"
-      ConfigVer   = $curVer
-      DiskVer     = $curVer
-      LatestVer   = $latestVer
-      WasDisabled = $false
-      NeedsUpdate = $needs
-      Status      = $status
+      Name         = "agy-fast"
+      Kind         = "agy-fast"
+      Marketplace  = "github:INK-Q/agy-fast"
+      ConfigVer    = $curVer
+      DiskVer      = $curVer
+      LatestVer    = $latestVer
+      WasDisabled  = $false
+      NeedsUpdate  = $needs
+      Status       = $status
+      Note         = $note
+      TargetCommit = $targetCommit
     }
   }
 
@@ -557,9 +612,37 @@ function Start-AntigravityApp {
   Write-Log "Relaunching Antigravity ($($target.Path))..." "INFO"
   if ($target.Kind -eq "vbs") {
     Start-Process -FilePath "$env:SystemRoot\System32\wscript.exe" -ArgumentList ('"' + $target.Path + '"')
-  } else {
-    Start-Process -FilePath $target.Path
+    return
   }
+
+  $ext = [System.IO.Path]::GetExtension($target.Path).ToLowerInvariant()
+  if ($ext -ne ".exe") {
+    Start-Process -FilePath $target.Path
+    return
+  }
+
+  # Launch via WMI instead of Start-Process so Antigravity does NOT inherit this
+  # updater's console. When it inherits the console, the blue updater window
+  # stays open as long as Antigravity runs, and closing that window also closes
+  # Antigravity.
+  $cmdLine = '"' + $target.Path + '"'
+  $workDir = [System.IO.Path]::GetDirectoryName($target.Path)
+  try {
+    $startup = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]1 } -ClientOnly
+    $createArgs = @{
+      CommandLine               = $cmdLine
+      ProcessStartupInformation = $startup
+    }
+    if ($workDir) { $createArgs.CurrentDirectory = $workDir }
+    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $createArgs
+    if ($res -and $res.ReturnValue -eq 0) {
+      return
+    }
+    Write-Log "Detached relaunch via WMI failed (ReturnValue=$($res.ReturnValue)); falling back to Start-Process." "WARN"
+  } catch {
+    Write-Log "Detached relaunch via WMI failed: $($_.Exception.Message); falling back to Start-Process." "WARN"
+  }
+  Start-Process -FilePath $target.Path
 }
 
 function Invoke-UpdateWorkflow {
@@ -623,7 +706,14 @@ function Invoke-UpdateWorkflow {
 
   foreach ($t in $targets) {
     if ($t.Kind -eq "agy-fast") {
+      $agyFastDirPath = Resolve-PluginChildDir "agy-fast"
       $installMjs = Join-Path $PluginsDir "agy-fast\scripts\install.mjs"
+      $manifestBefore = if ($agyFastDirPath) { Read-JsonSafe -Path (Join-Path $agyFastDirPath "plugin.json") } else { $null }
+      $beforeVer = if ($manifestBefore -and $manifestBefore.version) { [string]$manifestBefore.version } elseif ($t.DiskVer) { [string]$t.DiskVer } else { $null }
+      $stateBefore = Get-AgyFastUpdateState
+      $beforeCommit = if ($stateBefore) { ConvertTo-NormalizedSha $stateBefore.lastAppliedCommit } else { "" }
+      $expectedVer = if ($t.LatestVer) { (([string]$t.LatestVer).Trim()) -replace '^[vV]', '' } else { "" }
+      $expectedCommit = if ($t.TargetCommit) { ConvertTo-NormalizedSha $t.TargetCommit } else { "" }
       Write-Log "Updating agy-fast..." "INFO"
       $prevEap = $ErrorActionPreference
       $ErrorActionPreference = "Continue"
@@ -633,13 +723,43 @@ function Invoke-UpdateWorkflow {
       } finally {
         $ErrorActionPreference = $prevEap
       }
-      if ($exitCode -eq 0) {
-        Write-Log "agy-fast updated successfully." "SUCCESS"
-        if ($out) { Write-Log $out "INFO" }
-        $succeeded++
-      } else {
+      if ($exitCode -ne 0) {
         Write-Log "agy-fast update failed (exit=$exitCode): $out" "ERROR"
         $failed++
+        continue
+      }
+
+      # Never trust exit code alone: verify the installed version/commit actually
+      # moved to what the check promised. Prevents a mis-tagged upstream release
+      # (tag pointing at an older commit) from being reported as success.
+      $manifestAfter = if ($agyFastDirPath) { Read-JsonSafe -Path (Join-Path $agyFastDirPath "plugin.json") } else { $null }
+      $afterVer = if ($manifestAfter -and $manifestAfter.version) { [string]$manifestAfter.version } else { $null }
+      $stateAfter = Get-AgyFastUpdateState
+      $afterCommit = if ($stateAfter) { ConvertTo-NormalizedSha $stateAfter.lastAppliedCommit } else { "" }
+      $guardProblem = $null
+      if (-not $afterVer) {
+        $guardProblem = "could not read the installed plugin.json version after update"
+      } elseif ($expectedVer -and ($afterVer -ne $expectedVer)) {
+        $guardProblem = "expected v$expectedVer, but the installed version is v$afterVer"
+        if ($beforeVer -and ($afterVer -eq $beforeVer)) { $guardProblem += " (unchanged)" }
+      } elseif ($expectedCommit -and $afterCommit -and ($afterCommit -ne $expectedCommit)) {
+        $guardProblem = "installed commit is $(Get-ShortSha $afterCommit), expected $(Get-ShortSha $expectedCommit)"
+      } elseif ($t.NeedsUpdate -and $beforeVer -and ($afterVer -eq $beforeVer) -and (-not $beforeCommit -or -not $afterCommit -or ($beforeCommit -eq $afterCommit))) {
+        $guardProblem = "installed version/commit did not change (still v$afterVer)"
+      }
+
+      if ($guardProblem) {
+        Write-Log "agy-fast update verification failed: $guardProblem. Upstream tag may point to an older commit; treating this update as failed." "ERROR"
+        if ($out) { Write-Log $out "WARN" }
+        $failed++
+      } else {
+        if ($beforeVer -and $afterVer -and ($beforeVer -ne $afterVer)) {
+          Write-Log "agy-fast updated successfully (v$beforeVer -> v$afterVer)." "SUCCESS"
+        } else {
+          Write-Log "agy-fast updated successfully." "SUCCESS"
+        }
+        if ($out) { Write-Log $out "INFO" }
+        $succeeded++
       }
       continue
     }

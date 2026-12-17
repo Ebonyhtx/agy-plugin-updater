@@ -12,9 +12,10 @@
 - **平时绝不自动运行、不打断工作**：打开面板或点击 **「刷新检查」** 严格只读，只有点击 **「重启并更新」 -> 「确认立即重启更新」** 才会关闭并重启 Antigravity。
 - **权限隔离（`visibility: ["app"]`）**：实际触发重启更新的 `start_plugin_update` 工具仅对 UI 面板可见，AI 模型无法直接看到或自行调用。
 - **脱离 Windows Job Object**：通过 `Win32_Process.Create` 调用系统自带 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` 独立窗口执行更新，Antigravity 关闭后更新流程不会被连带终止，更新完成后自动重新打开 Antigravity。
+- **干净重启**：更新完成后通过 WMI 重新拉起 Antigravity，不共享更新器控制台；更新窗口会自动关闭，关闭它也不会连带关闭客户端。
 - **支持多来源插件**：
   - **官方 / 合作 Marketplace 插件**：读取 `config.json` 来源，通过官方 `agy.exe plugin install <name>@<marketplace>` 更新（并保留原有禁用状态）
-  - **`agy-fast`**：自动调用其内置 `scripts/install.mjs update` 更新
+  - **`agy-fast`**：自动调用其内置 `scripts/install.mjs update` 更新，并带防护：上游最新标签仍指向已安装提交时标记为 `stale-tag` 并跳过；更新后核对实际版本与提交，未达预期则判为失败，避免假成功与反复重启
   - **本地 Git 克隆插件**：检测插件目录下的 `.git`，工作区干净时执行 `git pull --ff-only`（有未提交改动自动跳过）
 - **自动继承代理**：自动读取环境变量或 Windows 注册表 `Internet Settings` 中的系统代理（写日志时会自动脱敏代理 URL 中的凭据）。
 
