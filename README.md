@@ -12,9 +12,10 @@ On Windows, Antigravity Desktop (`Antigravity.exe` and `language_server.exe`) ho
 - **Never interrupts your work**: Opening the panel or clicking **Refresh Check** is strictly read-only. Nothing closes or restarts unless you click **Restart & Update** and confirm in the inline bar.
 - **Model-isolated restart action**: The `start_plugin_update` tool declares `visibility: ["app"]`, so the AI model cannot call it—only a button click inside the UI panel triggers it.
 - **Detached outside Antigravity's Job Object**: Uses `Win32_Process.Create` with inbox `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` so the updater survives Antigravity closing, releases all directory handles, runs official update commands, and relaunches Antigravity automatically.
+- **Clean relaunch**: Relaunches Antigravity through WMI so the client does not share the updater's console; the updater window closes on its own and closing it no longer closes Antigravity.
 - **Multi-source support**:
   - **Marketplace plugins** (official & partner) via `agy.exe plugin install <name>@<marketplace>` (preserving disabled state)
-  - **`agy-fast`** via `node scripts/install.mjs update`
+  - **`agy-fast`** via `node scripts/install.mjs update`, with guardrails: a newest tag that still points at the already-installed commit is reported as `stale-tag` and skipped, and updates are verified against the expected version/commit afterwards (mismatches fail instead of looping false successes)
   - **Git-cloned plugins** (`.git` directories in `~/.gemini/config/plugins/`) via `git pull --ff-only` (skipping dirty working trees)
 - **Automatic proxy inheritance**: Reads `HTTP_PROXY`/`HTTPS_PROXY` from environment or Windows `HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings` (redacting any credentials from logs).
 

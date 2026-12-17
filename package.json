@@ -1,6 +1,6 @@
 {
   "name": "agy-plugin-updater",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Antigravity MCP App plugin that checks plugin updates and cleanly restarts Antigravity on Windows to update Marketplace, agy-fast, and Git plugins.",
   "type": "module",
   "author": "Ebonyhtx (https://github.com/Ebonyhtx)",
